@@ -140,3 +140,5 @@ endif()
 add_subdirectory(rpcs3)
 
 set_directory_properties(PROPERTIES VS_STARTUP_PROJECT rpcs3)
+
+add_subdirectory(rpcs3-vyper)
