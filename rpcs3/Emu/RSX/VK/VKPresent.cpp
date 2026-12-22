@@ -710,9 +710,11 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
 
 	// WARNING: We have to do this here. We cannot touch the acquired image on the CB and then do a hard sync on it before it is submitted to the presentation engine.
 	// That introduces a WRITE_AFTER_PRESENT (from the previous present) when we later try to present on a different CB
-	if (image_to_flip && need_media_capture)
+	if ((image_to_flip || has_overlay) && need_media_capture)
 	{
-		const usz sshot_size = buffer_height * buffer_width * 4;
+		const u32 cap_width = (image_to_flip && buffer_width) ? buffer_width : static_cast<u32>(m_frame->client_width());
+		const u32 cap_height = (image_to_flip && buffer_height) ? buffer_height : static_cast<u32>(m_frame->client_height());
+		const usz sshot_size = static_cast<usz>(cap_height) * cap_width * 4;
 
 		vk::buffer sshot_vkbuf(*m_device, utils::align(sshot_size, 0x100000), m_device->get_memory_mapping().host_visible_coherent,
 			VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, VK_BUFFER_USAGE_TRANSFER_DST_BIT, 0, VMM_ALLOCATION_POOL_UNDEFINED);
@@ -728,20 +730,24 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
 		copy_info.imageOffset.x = 0;
 		copy_info.imageOffset.y = 0;
 		copy_info.imageOffset.z = 0;
-		copy_info.imageExtent.width = buffer_width;
-		copy_info.imageExtent.height = buffer_height;
+		copy_info.imageExtent.width = cap_width;
+		copy_info.imageExtent.height = cap_height;
 		copy_info.imageExtent.depth = 1;
 
 		vk::image* image_to_copy = image_to_flip;
+		if (!image_to_copy)
+		{
+			image_to_copy = m_openxr_share.get_blank_image(*m_current_command_buffer, cap_width, cap_height);
+		}
 
-		if (g_cfg.video.record_with_overlays && has_overlay)
+		if ((g_cfg.video.record_with_overlays || !image_to_flip) && has_overlay)
 		{
 			const auto key = vk::get_renderpass_key(m_swapchain->get_surface_format());
 			single_target_pass = vk::get_renderpass(*m_device, key);
 			ensure(single_target_pass != VK_NULL_HANDLE);
 
-			const areai rect = areai(0, 0, buffer_width, buffer_height);
-			image_to_copy = vk::copy_image_with_overlays(*m_device, *m_current_command_buffer, m_overlay_recording_img, image_to_flip, rect, single_target_pass, [&](vk::framebuffer_holder* fbo)
+			const areai rect = areai(0, 0, cap_width, cap_height);
+			image_to_copy = vk::copy_image_with_overlays(*m_device, *m_current_command_buffer, m_overlay_recording_img, image_to_copy, rect, single_target_pass, [&](vk::framebuffer_holder* fbo)
 			{
 				render_overlays(fbo, areau(rect));
 			});
@@ -768,11 +774,11 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
 		const bool is_bgra = image_to_copy->format() == VK_FORMAT_B8G8R8A8_UNORM;
 		if (user_asked_for_screenshot)
 		{
-			m_frame->take_screenshot(std::move(sshot_frame), buffer_width, buffer_height, is_bgra);
+			m_frame->take_screenshot(std::move(sshot_frame), cap_width, cap_height, is_bgra);
 		}
 		else
 		{
-			m_frame->present_frame(std::move(sshot_frame), buffer_width * 4, buffer_width, buffer_height, is_bgra);
+			m_frame->present_frame(std::move(sshot_frame), cap_width * 4, cap_width, cap_height, is_bgra);
 		}
 	}
 
